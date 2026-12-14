@@ -65,6 +65,16 @@
 #include <list>
 #include <sstream>
 
+// magaoidh agent chat
+#include <cerrno>
+#include <cstdio>
+#include <ctime>
+#include <sys/stat.h>
+#include <sys/types.h>
+#ifdef _WIN32
+#include <direct.h>
+#endif
+
 //-----------------------------------------------------------------------
 
 namespace ChatServerNamespace
@@ -195,6 +205,104 @@ std::string toUpper(const std::string & source)
 		upper += a;
 	}
 	return upper;
+}
+
+//-----------------------------------------------------------------------
+// magaoidh agent chat: tells addressed to [ChatServer] agentChatName are
+// appended as JSON lines to [ChatServer] agentChatInboxFile for the agent.
+
+namespace AgentChatNamespace
+{
+	std::string jsonEscape(const std::string & utf8)
+	{
+		std::string out;
+		out.reserve(utf8.size() + 8);
+		for (size_t i = 0; i < utf8.size(); ++i)
+		{
+			const unsigned char c = static_cast<unsigned char>(utf8[i]);
+			switch (c)
+			{
+			case '"':  out += "\\\""; break;
+			case '\\': out += "\\\\"; break;
+			case '\b': out += "\\b"; break;
+			case '\f': out += "\\f"; break;
+			case '\n': out += "\\n"; break;
+			case '\r': out += "\\r"; break;
+			case '\t': out += "\\t"; break;
+			default:
+				if (c < 0x20 || c == 0x7f)
+				{
+					char buf[8];
+					snprintf(buf, sizeof(buf), "\\u%04x", static_cast<unsigned int>(c));
+					out += buf;
+				}
+				else
+				{
+					out += static_cast<char>(c); // UTF-8 bytes pass through
+				}
+				break;
+			}
+		}
+		return out;
+	}
+
+	// mkdir -p for the parent directory of path; failures are ignored here and
+	// surface when the file open fails.
+	void makeParentDirectories(const std::string & path)
+	{
+		for (size_t pos = path.find('/', 1); pos != std::string::npos; pos = path.find('/', pos + 1))
+		{
+			const std::string dir = path.substr(0, pos);
+#ifdef _WIN32
+			IGNORE_RETURN(_mkdir(dir.c_str()));
+#else
+			IGNORE_RETURN(mkdir(dir.c_str(), 0755));
+#endif
+		}
+	}
+
+	bool isAgentChatName(const std::string & recipientName)
+	{
+		const char * const agentName = ConfigChatServer::getAgentChatName();
+		if (agentName == nullptr || agentName[0] == '\0')
+			return false;
+		return toLower(recipientName) == toLower(std::string(agentName));
+	}
+
+	void appendTellToInbox(const std::string & fromName, const Unicode::String & message)
+	{
+		const char * const inboxFile = ConfigChatServer::getAgentChatInboxFile();
+		if (inboxFile == nullptr || inboxFile[0] == '\0')
+			return;
+
+		const std::string path(inboxFile);
+		makeParentDirectories(path);
+
+		char ts[32];
+		const time_t now = ::time(nullptr);
+		const struct tm * const utc = ::gmtime(&now);
+		if (utc == nullptr || ::strftime(ts, sizeof(ts), "%Y-%m-%dT%H:%M:%SZ", utc) == 0)
+			ts[0] = '\0';
+
+		std::string line("{\"ts\":\"");
+		line += ts;
+		line += "\",\"type\":\"tell\",\"from\":\"";
+		line += jsonEscape(fromName);
+		line += "\",\"to\":\"";
+		line += jsonEscape(ConfigChatServer::getAgentChatName());
+		line += "\",\"text\":\"";
+		line += jsonEscape(Unicode::wideToUTF8(message));
+		line += "\"}\n";
+
+		FILE * const f = ::fopen(path.c_str(), "a");
+		if (f == nullptr)
+		{
+			WARNING(true, ("magaoidh agent chat: cannot open inbox file [%s] errno %d", path.c_str(), errno));
+			return;
+		}
+		IGNORE_RETURN(::fwrite(line.data(), 1, line.size(), f));
+		IGNORE_RETURN(::fclose(f));
+	}
 }
 
 //-----------------------------------------------------------------------
@@ -2083,6 +2191,20 @@ void ChatServer::sendInstantMessage(const NetworkId & fromId, const unsigned int
 			{
 				makeAvatarId(*from, fromAvatarId);
 				wideFrom = (Unicode::narrowToWide(fromAvatarId.getFullName()));
+			}
+
+			// magaoidh agent chat: a tell to [ChatServer] agentChatName goes to the agent's
+			// inbox file instead of an avatar; the sender is told it was delivered.
+			if (from != nullptr && AgentChatNamespace::isAgentChatName(n.name))
+			{
+				const std::string::size_type space = fromAvatarId.name.find(' ');
+				const std::string fromFirstName = (space == std::string::npos) ? fromAvatarId.name : fromAvatarId.name.substr(0, space);
+				ChatServer::fileLog(false, "ChatServer", "sendInstantMessage() agent chat tell from(%s)", fromFirstName.c_str());
+				AgentChatNamespace::appendTellToInbox(fromFirstName, message);
+
+				ChatOnSendInstantMessage chat2(sequence, 0);
+				IGNORE_RETURN(instance().chatInterface->sendMessageToAvatar(fromAvatarId, chat2));
+				return;
 			}
 
 			ChatAvatarId toAvatarId;
