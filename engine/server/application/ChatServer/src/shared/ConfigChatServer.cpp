@@ -98,6 +98,9 @@ void ConfigChatServer::install(void)
 	KEY_INT    (chatSpamNotifyPlayerWhenLimitedIntervalSeconds, 30); // <= 0 to disable
 	KEY_BOOL   (voiceChatLoggingEnabled, false);
 	KEY_INT    (voiceChatRoomListRefresh, 600000);
+	// magaoidh agent chat: tells to agentChatName go to agentChatInboxFile; empty name = off
+	KEY_STRING (agentChatName, "");
+	KEY_STRING (agentChatInboxFile, "/swg-main/exe/linux/logs/agent-inbox.jsonl");
 
 	int index = 0;
 	char const * result = 0;
