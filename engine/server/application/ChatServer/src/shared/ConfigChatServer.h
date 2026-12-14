@@ -37,8 +37,7 @@ public:
 		int             chatSpamNotifyPlayerWhenLimitedIntervalSeconds;
 		bool            voiceChatLoggingEnabled;
 		int             voiceChatRoomListRefresh;
-		const char *    agentChatName;       // magaoidh agent chat
-		const char *    agentChatInboxFile;  // magaoidh agent chat
+		const char *    agentChatName; // magaoidh
 	};
 
 	static const char *          getBackupGatewayServerIP    ();
@@ -72,8 +71,7 @@ public:
 	static int                   getVChatRoomListRefresh();
 	static int                   getNumberOfVoiceChatGateways();
 	static char const *          getVoiceChatGateway(int index);
-	static const char *          getAgentChatName();      // magaoidh agent chat
-	static const char *          getAgentChatInboxFile(); // magaoidh agent chat
+	static const char *          getAgentChatName(); // magaoidh
 
 
 private:
@@ -248,20 +246,9 @@ inline int ConfigChatServer::getVChatRoomListRefresh()
 	return data->voiceChatRoomListRefresh;
 }
 
-//-----------------------------------------------------------------------
-
-// magaoidh agent chat
 inline const char * ConfigChatServer::getAgentChatName()
 {
 	return data->agentChatName;
-}
-
-//-----------------------------------------------------------------------
-
-// magaoidh agent chat
-inline const char * ConfigChatServer::getAgentChatInboxFile()
-{
-	return data->agentChatInboxFile;
 }
 
 #endif	// _ConfigChatServer_H

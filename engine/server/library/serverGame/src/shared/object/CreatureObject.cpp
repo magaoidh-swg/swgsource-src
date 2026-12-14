@@ -3649,15 +3649,6 @@ const bool CreatureObject::grantSkill(const SkillObject & newSkill)
 		if (hasSkill (newSkill))
 			return true;
 
-		// magaoidh: getScriptObject() is dereferenced twice below; refuse rather than crash.
-		// (newSkill is a reference: a null check on &newSkill is undefined behaviour and GCC
-		// removes it, so callers must check SkillManager::getSkill() for null; all do now.)
-		if (getScriptObject() == nullptr)
-		{
-			WARNING(true, ("CreatureObject::grantSkill: %s has no script object, not granting skill [%s]", getNetworkId().getValueString().c_str(), newSkill.getSkillName().c_str()));
-			return false;
-		}
-
 		// signal scripts that skill is about to be granted.  If the script returns override, cancel skill grant.
 		{
 			ScriptParams params;
@@ -14587,18 +14578,12 @@ bool CreatureObject::processExpertiseRequest(std::vector<std::string> const &add
 {
 	
 	// if you are in god mode, grant the expertise without permission checks
-	// magaoidh: getClient() can be null (no client attached); was dereferenced unchecked
-	if(getClient() != nullptr && getClient()->isGod()) {
+	if(getClient() && getClient()->isGod()) {
 		for(std::vector<std::string>::const_iterator i = addExpertisesNamesList.begin(); i != addExpertisesNamesList.end(); ++i) {
 			std::string const &s = *i;
 			const SkillObject *skill = SkillManager::getInstance().getSkill(s);
-			// magaoidh: an unknown expertise name gives a null skill; grantSkill(*nullptr) crashed
-			// (SIGSEGV in grantSkill+0xc1, address 0x68 = SkillObject::skillData.skillName on x86-64)
-			if (skill == nullptr)
-			{
-				WARNING(true, ("processExpertiseRequest: %s requested unknown expertise skill [%s], ignored", getNetworkId().getValueString().c_str(), s.c_str()));
-				continue;
-			}
+			if (!skill)
+				continue; // magaoidh: an unknown expertise name crashed grantSkill(*nullptr)
 			grantSkill(*skill);
 			Chat::sendSystemMessage(*this, Unicode::narrowToWide(FormattedString<256>().sprintf("GOD MODE: Granting you expertise skill %s without regard for points, requisites, or permissions, because you are in God Mode.", skill->getSkillName().c_str())), Unicode::emptyString);
 		}
@@ -14625,7 +14610,7 @@ bool CreatureObject::processExpertiseRequest(std::vector<std::string> const &add
 				SkillObject const * prereq = (*i);
 				if (!prereq || !hasSkill(*prereq))
 				{
-					LOG("CustomerService", ("SuspectedCheaterChannel: %s tried to get expertise %s but doesn't have expertise %s", PlayerObject::getAccountDescription(this).c_str(), skill->getSkillName().c_str(), prereq ? prereq->getSkillName().c_str() : "<null>")); // magaoidh: prereq may be null here
+					LOG("CustomerService", ("SuspectedCheaterChannel: %s tried to get expertise %s but doesn't have expertise %s", PlayerObject::getAccountDescription(this).c_str(), skill->getSkillName().c_str(), prereq->getSkillName().c_str()));
 					return false;
 				}
 			}
