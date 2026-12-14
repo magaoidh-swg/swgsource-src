@@ -65,16 +65,6 @@
 #include <list>
 #include <sstream>
 
-// magaoidh agent chat
-#include <cerrno>
-#include <cstdio>
-#include <ctime>
-#include <sys/stat.h>
-#include <sys/types.h>
-#ifdef _WIN32
-#include <direct.h>
-#endif
-
 //-----------------------------------------------------------------------
 
 namespace ChatServerNamespace
@@ -176,6 +166,7 @@ void ChatServerNamespace::cleanChatLog()
 ChatServer *ChatServer::m_instance = nullptr;
 
 #include <stdio.h>
+#include <ctime> // magaoidh: agent chat timestamps
 
 void splitRoomName(std::string roomName, Unicode::String &name, Unicode::String &address);
 
@@ -208,101 +199,32 @@ std::string toUpper(const std::string & source)
 }
 
 //-----------------------------------------------------------------------
-// magaoidh agent chat: tells addressed to [ChatServer] agentChatName are
-// appended as JSON lines to [ChatServer] agentChatInboxFile for the agent.
+// magaoidh: tells to [ChatServer] agentChatName go to logs/agent-inbox.jsonl for the agent.
 
-namespace AgentChatNamespace
+void appendAgentTell(const std::string & from, const Unicode::String & text)
 {
-	std::string jsonEscape(const std::string & utf8)
-	{
-		std::string out;
-		out.reserve(utf8.size() + 8);
-		for (size_t i = 0; i < utf8.size(); ++i)
+	const std::string fields[] = {from, ConfigChatServer::getAgentChatName(), Unicode::wideToUTF8(text)};
+	std::string json[3];
+	for (int i = 0; i < 3; ++i)
+		for (char c : fields[i])
 		{
-			const unsigned char c = static_cast<unsigned char>(utf8[i]);
-			switch (c)
-			{
-			case '"':  out += "\\\""; break;
-			case '\\': out += "\\\\"; break;
-			case '\b': out += "\\b"; break;
-			case '\f': out += "\\f"; break;
-			case '\n': out += "\\n"; break;
-			case '\r': out += "\\r"; break;
-			case '\t': out += "\\t"; break;
-			default:
-				if (c < 0x20 || c == 0x7f)
-				{
-					char buf[8];
-					snprintf(buf, sizeof(buf), "\\u%04x", static_cast<unsigned int>(c));
-					out += buf;
-				}
-				else
-				{
-					out += static_cast<char>(c); // UTF-8 bytes pass through
-				}
-				break;
-			}
+			if (c == '"' || c == '\\') json[i] += '\\';
+			if (c == '\n') json[i] += "\\n";
+			else if (static_cast<unsigned char>(c) >= 0x20) json[i] += c;
 		}
-		return out;
-	}
 
-	// mkdir -p for the parent directory of path; failures are ignored here and
-	// surface when the file open fails.
-	void makeParentDirectories(const std::string & path)
+	char ts[32];
+	const time_t now = time(nullptr);
+	strftime(ts, sizeof(ts), "%Y-%m-%dT%H:%M:%SZ", gmtime(&now));
+
+	FILE * const f = fopen("logs/agent-inbox.jsonl", "a");
+	if (f == nullptr)
 	{
-		for (size_t pos = path.find('/', 1); pos != std::string::npos; pos = path.find('/', pos + 1))
-		{
-			const std::string dir = path.substr(0, pos);
-#ifdef _WIN32
-			IGNORE_RETURN(_mkdir(dir.c_str()));
-#else
-			IGNORE_RETURN(mkdir(dir.c_str(), 0755));
-#endif
-		}
+		WARNING(true, ("agent chat: cannot open logs/agent-inbox.jsonl"));
+		return;
 	}
-
-	bool isAgentChatName(const std::string & recipientName)
-	{
-		const char * const agentName = ConfigChatServer::getAgentChatName();
-		if (agentName == nullptr || agentName[0] == '\0')
-			return false;
-		return toLower(recipientName) == toLower(std::string(agentName));
-	}
-
-	void appendTellToInbox(const std::string & fromName, const Unicode::String & message)
-	{
-		const char * const inboxFile = ConfigChatServer::getAgentChatInboxFile();
-		if (inboxFile == nullptr || inboxFile[0] == '\0')
-			return;
-
-		const std::string path(inboxFile);
-		makeParentDirectories(path);
-
-		char ts[32];
-		const time_t now = ::time(nullptr);
-		const struct tm * const utc = ::gmtime(&now);
-		if (utc == nullptr || ::strftime(ts, sizeof(ts), "%Y-%m-%dT%H:%M:%SZ", utc) == 0)
-			ts[0] = '\0';
-
-		std::string line("{\"ts\":\"");
-		line += ts;
-		line += "\",\"type\":\"tell\",\"from\":\"";
-		line += jsonEscape(fromName);
-		line += "\",\"to\":\"";
-		line += jsonEscape(ConfigChatServer::getAgentChatName());
-		line += "\",\"text\":\"";
-		line += jsonEscape(Unicode::wideToUTF8(message));
-		line += "\"}\n";
-
-		FILE * const f = ::fopen(path.c_str(), "a");
-		if (f == nullptr)
-		{
-			WARNING(true, ("magaoidh agent chat: cannot open inbox file [%s] errno %d", path.c_str(), errno));
-			return;
-		}
-		IGNORE_RETURN(::fwrite(line.data(), 1, line.size(), f));
-		IGNORE_RETURN(::fclose(f));
-	}
+	fprintf(f, "{\"ts\":\"%s\",\"type\":\"tell\",\"from\":\"%s\",\"to\":\"%s\",\"text\":\"%s\"}\n", ts, json[0].c_str(), json[1].c_str(), json[2].c_str());
+	fclose(f);
 }
 
 //-----------------------------------------------------------------------
@@ -2193,15 +2115,11 @@ void ChatServer::sendInstantMessage(const NetworkId & fromId, const unsigned int
 				wideFrom = (Unicode::narrowToWide(fromAvatarId.getFullName()));
 			}
 
-			// magaoidh agent chat: a tell to [ChatServer] agentChatName goes to the agent's
-			// inbox file instead of an avatar; the sender is told it was delivered.
-			if (from != nullptr && AgentChatNamespace::isAgentChatName(n.name))
+			// magaoidh: a tell to agentChatName goes to the agent's inbox; the sender sees it delivered
+			const std::string agentName = ConfigChatServer::getAgentChatName();
+			if (from != nullptr && !agentName.empty() && toLower(n.name) == toLower(agentName))
 			{
-				const std::string::size_type space = fromAvatarId.name.find(' ');
-				const std::string fromFirstName = (space == std::string::npos) ? fromAvatarId.name : fromAvatarId.name.substr(0, space);
-				ChatServer::fileLog(false, "ChatServer", "sendInstantMessage() agent chat tell from(%s)", fromFirstName.c_str());
-				AgentChatNamespace::appendTellToInbox(fromFirstName, message);
-
+				appendAgentTell(fromAvatarId.name.substr(0, fromAvatarId.name.find(' ')), message);
 				ChatOnSendInstantMessage chat2(sequence, 0);
 				IGNORE_RETURN(instance().chatInterface->sendMessageToAvatar(fromAvatarId, chat2));
 				return;
