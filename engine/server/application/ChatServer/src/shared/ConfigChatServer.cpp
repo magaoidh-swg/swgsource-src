@@ -98,7 +98,7 @@ void ConfigChatServer::install(void)
 	KEY_INT    (chatSpamNotifyPlayerWhenLimitedIntervalSeconds, 30); // <= 0 to disable
 	KEY_BOOL   (voiceChatLoggingEnabled, false);
 	KEY_INT    (voiceChatRoomListRefresh, 600000);
-	KEY_STRING (agentChatName, ""); // magaoidh: the agent's chat name; empty = off
+	KEY_STRING (agentChatName, ""); // magaoidh: the agent's chat names, comma-separated, no spaces; empty = off
 
 	int index = 0;
 	char const * result = 0;

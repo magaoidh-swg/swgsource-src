@@ -199,11 +199,28 @@ std::string toUpper(const std::string & source)
 }
 
 //-----------------------------------------------------------------------
-// magaoidh: tells to [ChatServer] agentChatName go to logs/agent-inbox.jsonl for the agent.
+// magaoidh: tells to a name in [ChatServer] agentChatName (comma-separated) go to
+// logs/agent-inbox.jsonl for the agent, with that name, as configured, in "to".
 
-void appendAgentTell(const std::string & from, const Unicode::String & text)
+std::string agentChatNameFor(const std::string & to)
 {
-	const std::string fields[] = {from, ConfigChatServer::getAgentChatName(), Unicode::wideToUTF8(text)};
+	const std::string names = ConfigChatServer::getAgentChatName();
+	for (size_t start = 0; start <= names.size();)
+	{
+		size_t end = names.find(',', start);
+		if (end == std::string::npos)
+			end = names.size();
+		const std::string name = names.substr(start, end - start);
+		if (!name.empty() && toLower(name) == toLower(to))
+			return name;
+		start = end + 1;
+	}
+	return std::string();
+}
+
+void appendAgentTell(const std::string & from, const std::string & to, const Unicode::String & text)
+{
+	const std::string fields[] = {from, to, Unicode::wideToUTF8(text)};
 	std::string json[3];
 	for (int i = 0; i < 3; ++i)
 		for (char c : fields[i])
@@ -2115,11 +2132,11 @@ void ChatServer::sendInstantMessage(const NetworkId & fromId, const unsigned int
 				wideFrom = (Unicode::narrowToWide(fromAvatarId.getFullName()));
 			}
 
-			// magaoidh: a tell to agentChatName goes to the agent's inbox; the sender sees it delivered
-			const std::string agentName = ConfigChatServer::getAgentChatName();
-			if (from != nullptr && !agentName.empty() && toLower(n.name) == toLower(agentName))
+			// magaoidh: a tell to a name in agentChatName goes to the agent's inbox; the sender sees it delivered
+			const std::string agentName = agentChatNameFor(n.name);
+			if (from != nullptr && !agentName.empty())
 			{
-				appendAgentTell(fromAvatarId.name.substr(0, fromAvatarId.name.find(' ')), message);
+				appendAgentTell(fromAvatarId.name.substr(0, fromAvatarId.name.find(' ')), agentName, message);
 				ChatOnSendInstantMessage chat2(sequence, 0);
 				IGNORE_RETURN(instance().chatInterface->sendMessageToAvatar(fromAvatarId, chat2));
 				return;
